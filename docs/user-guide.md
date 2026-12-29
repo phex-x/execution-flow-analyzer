@@ -1,8 +1,12 @@
-# Проверка на Spring Boot
+# Анализ исходников
+
+После индексации откройте Execution Flow. В режиме «Сервисы» показаны все найденные REST-методы. Граф строится автоматически без Run, подключения агента и выбора пакета. Для подробного анализа одного маршрута используйте Call Graph и Data Flow.
+
+## Дополнительная проверка на Spring Boot
 
 Откройте корневой проект, выберите POST /orders. В Call Graph раскройте OrderController.create, Orders.create и Workflow.run. Выбор метода открывает исходник. В Data Flow найдите request. В State Flow проверьте альтернативу REJECT. В ExtendedState откройте clientId.
 
-Для динамики используйте локальную конфигурацию Application с main demo.Demo, classpath spring-demo.main, JDK 17. До Run включите «Агент» и укажите demo. с точкой. Для тестовых чисел отметьте разрешение записи. Выполните в терминале
+Для динамики используйте локальную конфигурацию Application с main demo.Demo, classpath spring-demo.main, JDK 17. Откройте Runtime Calls. До Run включите «Агент» и укажите demo. с точкой. Для тестовых чисел отметьте разрешение записи. Выполните в терминале
 
 ```sh
 curl -H 'Content-Type: application/json' -d '{"clientId":73,"scenario":"clear"}' http://localhost:8080/orders
