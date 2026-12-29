@@ -29,7 +29,7 @@ fun observedTree(root: PsiMethod, events: List<Event>, mode: Int): Step {
             "ENTER" -> event.method
             "notifyStateChanged" -> "✓ ${event.data}"
             "AFTER_GUARD FALSE" -> "Отклонено · ${event.data}"
-            else -> event.operation + " " + event.data
+            else -> listOf(event.operation,observation(event),event.data).filter { it.isNotEmpty() }.joinToString(" ")
         }
         return Step(label,(element ?: root).pointer(),event.toString()+"\n"+element?.source().orEmpty(),
             children,if (element == null) "Runtime" else event.operation,event.method)
@@ -42,10 +42,10 @@ fun observedTree(root: PsiMethod, events: List<Event>, mode: Int): Step {
     }
     val groups = when (mode) {
         4 -> calls["0"].orEmpty().map { call(it,0) }
-        5 -> events.filter { it.operation !in setOf("ENTER","EXIT") }.groupBy { it.trace }.map { (id,items) ->
+        5 -> compareSnapshots(events).filter { it.operation !in setOf("ENTER","EXIT") }.groupBy { it.trace }.map { (id,items) ->
             Step("Trace $id",root.pointer(),"${items.size} событий",items.map { row(it) },"Runtime")
         }
-        else -> events.filter { " key=" in it.data }.groupBy { it.data.substringBefore(" old=").substringBefore(" read=").substringBefore("  ") }
+        else -> histories(events)
             .map { (key,items) -> Step(key,root.pointer(),items.joinToString("\n"),items.map { row(it) },"History") }
     }
     return Step("Загруженная трасса",root.pointer(),"${events.size} событий",groups,"Runtime")

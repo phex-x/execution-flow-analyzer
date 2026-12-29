@@ -39,7 +39,7 @@ class AgentTest {
             "-cp",System.getProperty("probeClasspath"),"sample.Machine").redirectErrorStream(true).redirectOutput(temp.resolve("output").toFile()).start();
         assertEquals(0,process.waitFor(),Files.readString(temp.resolve("output")));
         String events = Files.readString(file);
-        assertEquals(1,events.lines().filter(line -> line.contains("notifyStateChanged") && line.contains("NEW → CREATED")).count(),events);
+        assertEquals(1,events.lines().filter(line -> line.split("\t",8)[6].equals("notifyStateChanged") && line.contains("NEW → CREATED")).count(),events);
         assertTrue(events.contains("SNAPSHOT"),events);
     }
 

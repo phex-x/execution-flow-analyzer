@@ -108,6 +108,6 @@ public final class SpringHooks {
             String name = key(entry.getKey());
             variables.add(name+"="+Trace.value(name,entry.getValue()));
         }
-        Trace.emit("SNAPSHOT",info+" "+variables);
+        Trace.emit("SNAPSHOT",info+" phase="+event+" vars="+variables+(count > 40 ? " [partial]" : " [end]"));
     }
 }
