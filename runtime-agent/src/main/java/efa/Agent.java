@@ -10,7 +10,7 @@ public class Agent {
         try {
             String[] args = options.split(",",4);
             if (args[0].isBlank() || args.length < 2) return;
-            Trace.open(args[1], args.length > 2 && args[2].equals("values"));
+            Trace.open(args[1], args.length > 2 ? args[2] : "masked",args[0]);
             var app = nameStartsWith(args[0]).and(not(nameContains("$$"))).and(not(nameStartsWith("efa.")));
             if (args.length > 3 && !args[3].isBlank()) app = app.and(not(nameStartsWith(args[3])));
             new AgentBuilder.Default(new net.bytebuddy.ByteBuddy().ignore(none())).disableClassFormatChanges()

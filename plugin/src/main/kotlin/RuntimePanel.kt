@@ -28,7 +28,8 @@ class RuntimePanel(private val project: Project, private val onEvents: (List<Eve
             val prefix = JTextField(25)
             val exclude = JTextField(25)
             val values = JCheckBox("Разрешаю запись чисел, enum и boolean")
-            val fields = arrayOf("Пакет приложения, например demo.",prefix,"Исключить префикс",exclude,values)
+            val objects = JCheckBox("Включая поля DTO приложения и элементы массивов")
+            val fields = arrayOf("Пакет приложения, например demo.",prefix,"Исключить префикс",exclude,values,objects)
             if (JOptionPane.showConfirmDialog(this,fields,"Execution Flow",JOptionPane.OK_CANCEL_OPTION) != 0 ||
                 !prefix.text.matches(Regex("[a-zA-Z_][a-zA-Z0-9_.]*"))) {
                 toggle.isSelected = false
@@ -38,7 +39,11 @@ class RuntimePanel(private val project: Project, private val onEvents: (List<Eve
                 val dir = Files.createTempDirectory("execution-flow-")
                 javaClass.getResourceAsStream("/agent/execution-agent.jar")!!.use { Files.copy(it,dir.resolve("execution-agent.jar")) }
                 val path = dir.resolve("trace.tsv")
-                val mode = if (values.isSelected) "values" else "masked"
+                val mode = when {
+                    !values.isSelected -> "masked"
+                    objects.isSelected -> "objects"
+                    else -> "values"
+                }
                 project.putUserData(sessionKey,Session("${prefix.text},$path,$mode,${exclude.text}",path))
                 last = path
                 status.text = "Запустите Java Application · $path"

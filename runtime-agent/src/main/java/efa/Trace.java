@@ -10,15 +10,27 @@ import java.util.regex.Pattern;
 public final class Trace {
     private static PrintWriter output;
     private static boolean values;
+    static String prefix;
+    private static boolean objects;
     private static final AtomicLong ids = new AtomicLong();
     private static final ThreadLocal<Deque<Frame>> stack = ThreadLocal.withInitial(ArrayDeque::new);
     private static final Pattern sensitive = Pattern.compile("(?i).*(password|passwd|secret|token|authorization|cookie|email|phone|address|card|name|passport|credential|api.?key).*");
     private record Frame(long trace, long id, long parent, String method, long start) {}
     private static volatile int lines;
 
-    static void open(String path, boolean enabled) throws IOException {
+    static void open(String path, String mode, String packagePrefix) throws IOException {
         output = new PrintWriter(Files.newBufferedWriter(Path.of(path), StandardOpenOption.CREATE_NEW));
-        values = enabled;
+        objects = mode.equals("objects");
+        values = objects || mode.equals("values");
+        prefix = packagePrefix;
+    }
+
+    static boolean masked(String key) {
+        return !values || sensitive.matcher(key).matches();
+    }
+
+    static String preview(String key,Object object) {
+        return objects ? new ValuePreview().render(key,object,0) : value(key,object);
     }
 
     public static String value(String key, Object object) {
@@ -50,7 +62,7 @@ public final class Trace {
         }
         for (int i = 0; i < Math.min(20,args.length); i++) {
             String key = params[i].getName();
-            data.add(key + "=" + value(key,args[i]));
+            data.add(key + "=" + preview(key,args[i]));
         }
         long trace = parent == null ? id : parent.trace;
         long caller = parent == null ? 0 : parent.id;
@@ -73,7 +85,7 @@ public final class Trace {
         Frame frame = frames.peek();
         if (frame == null || frame.id != id) return;
         try {
-            emit(error == null ? "EXIT" : "ERROR", (error == null ? value(frame.method,result) : error.getClass().getName())
+            emit(error == null ? "EXIT" : "ERROR", (error == null ? preview(frame.method,result) : error.getClass().getName())
                 + " · " + (System.nanoTime()-frame.start)/1000 + " µs");
         } finally {
             frames.pop();
