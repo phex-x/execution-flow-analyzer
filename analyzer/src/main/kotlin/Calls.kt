@@ -2,6 +2,8 @@ package flow
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.*
+import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.OverridingMethodsSearch
 import com.intellij.psi.util.PsiTreeUtil
 
@@ -31,23 +33,73 @@ private fun PsiMethod.role(): String {
             owner.supers.any { it.name.orEmpty().contains(role) } } ?: "Method"
 }
 
-class Calls {
-    private var remaining = 1200
+internal fun PsiMethod.projectSource(): Boolean {
+    val file = containingFile ?: return false
+    if (file !is PsiJavaFile || file is PsiCompiledElement) return false
+    val virtual = file.virtualFile ?: return false
+    val index = ProjectFileIndex.getInstance(project)
+    return index.isInSourceContent(virtual) && !index.isInLibrary(virtual)
+}
+
+private fun PsiMethod.service(): Boolean {
+    val type = containingClass ?: return false
+    return type.hasAnnotation("org.springframework.stereotype.Service") ||
+        type.name.orEmpty().removeSuffix("Impl").endsWith("Service") ||
+        type.interfaces.any { it.name.orEmpty().endsWith("Service") } ||
+        type.qualifiedName.orEmpty().substringBeforeLast('.').split('.').any { it == "service" || it == "services" }
+}
+
+class Calls(private val servicesOnly: Boolean = false) {
+    private var remaining = if (servicesOnly) 100 else 1200
+    private val depth = if (servicesOnly) 3 else 24
     fun trace(method: PsiMethod, ancestors: Set<String> = emptySet(), prefix: String = ""): Step {
         ProgressManager.checkCanceled()
         val id = method.identity()
+        remaining--
         val stop = when {
             id in ancestors -> " ↻ рекурсия"
-            ancestors.size >= 24 || --remaining <= 0 -> " … лимит"
+            !method.projectSource() -> " · библиотека"
+            ancestors.size >= depth || remaining <= 0 -> " … лимит"
             else -> ""
         }
         val nested = mutableListOf<Step>()
         if (stop.isEmpty()) method.body?.accept(object : JavaRecursiveElementWalkingVisitor() {
+            private fun visitTarget(site: PsiElement, target: PsiMethod?, context: String) {
+                if (remaining <= 0) return
+                val owner = target?.containingClass?.qualifiedName.orEmpty()
+                if (target == null || !target.projectSource()) {
+                    if (owner.startsWith("java.") || owner.startsWith("javax.") ||
+                        owner.startsWith("org.springframework.") && listOf("kafka","statemachine","web.client","data.","web.reactive").none { it in owner }) return
+                    remaining--
+                    val label = target?.let { "${it.containingClass?.name}.${it.name}()" } ?: site.text.take(120)
+                    nested.add(Step(context + label,site.pointer(),site.source() + "\n" + site.text.take(500),
+                        kind = if (target == null) "Не разрешён" else "Библиотека",key = target?.identity().orEmpty()))
+                    return
+                }
+                val variants = if (target.hasModifierProperty("static") || target.isConstructor ||
+                    target.hasModifierProperty("private") || target.hasModifierProperty("final")) emptyList() else
+                    OverridingMethodsSearch.search(target,GlobalSearchScope.projectScope(method.project),true)
+                        .asSequence().filter { it.projectSource() && it.body != null }.take(30).toList()
+                for (candidate in listOf(target) + variants) {
+                    if (remaining <= 0) break
+                    if (servicesOnly && candidate == target && target.body == null && variants.isNotEmpty()) continue
+                    val prefix = context + if (candidate == target) "" else "◇ "
+                    val child = if (servicesOnly && !candidate.service()) {
+                        if (candidate == target && variants.isNotEmpty()) continue
+                        if (candidate.role() !in listOf("Repository","Kafka","Client","StateMachine")) continue
+                        remaining--
+                        Step(prefix + candidate.containingClass?.name + "." + candidate.name,candidate.pointer(),
+                            candidate.identity() + "\n" + candidate.source(),kind=candidate.role(),key=candidate.identity())
+                    } else trace(candidate, ancestors + id, prefix)
+                    nested.add(child.copy(callOffset = site.textOffset,
+                        arguments = (site as? PsiCallExpression)?.argumentList?.expressions.orEmpty().map { it.text },
+                        detail = child.detail + "\nВызов: " + site.source() + "\n" + site.text.take(500)))
+                }
+            }
+
             override fun visitMethodReferenceExpression(expression: PsiMethodReferenceExpression) {
                 super.visitMethodReferenceExpression(expression)
-                val target = expression.resolve() as? PsiMethod ?: return
-                if (remaining > 0 && target.body != null && target.containingFile !is PsiCompiledElement)
-                    nested.add(trace(target, ancestors + id, "λ "+expression.text+" → "))
+                visitTarget(expression,expression.resolve() as? PsiMethod,"λ ")
             }
 
             override fun visitCallExpression(call: PsiCallExpression) {
@@ -55,7 +107,6 @@ class Calls {
                 ProgressManager.checkCanceled()
                 if (remaining <= 0) return
                 val target = call.resolveMethod()
-                val owner = target?.containingClass?.qualifiedName.orEmpty()
                 val branch = generateSequence(call.parent) { it.parent }.takeWhile { it != method }
                     .mapNotNull { when (it) {
                         is PsiIfStatement -> if (PsiTreeUtil.isAncestor(it.condition,call,false)) null
@@ -69,26 +120,11 @@ class Calls {
                         else -> null
                     } }.joinToString(" ")
                 val context = if (branch.isEmpty()) "" else "[$branch] "
-                if (target != null && target.containingFile is PsiJavaFile && target.containingFile !is PsiCompiledElement) {
-                    val variants = if (target.hasModifierProperty("static") || target.isConstructor ||
-                        target.hasModifierProperty("private")) emptyList() else
-                        OverridingMethodsSearch.search(target).findAll().filter { it.body != null }.take(30)
-                    for (candidate in listOf(target) + variants) {
-                        if (remaining <= 0) break
-                        val child = trace(candidate, ancestors + id, context + if (candidate == target) "" else "◇ ")
-                        nested.add(child.copy(callOffset = call.textOffset, arguments = call.argumentList?.expressions.orEmpty().map { it.text },
-                            detail = child.detail + "\nВызов: " + call.source() + "\n" + call.text.take(500)))
-                    }
-                } else if (!owner.startsWith("java.") && (!owner.startsWith("org.springframework.") ||
-                        listOf("kafka","statemachine","web.client","data.","web.reactive").any { it in owner })) {
-                    remaining--
-                    nested.add(Step(context + call.text.take(120),call.pointer(),call.source() + "\n" + call.text,
-                        kind = target?.role() ?: "External"))
-                }
+                visitTarget(call,target,context)
             }
         })
         return Step(prefix + method.containingClass?.name + "." + method.name + stop,
             method.pointer(), id + "\n" + method.source() + "\n" + method.returnType?.presentableText,
-            nested, method.role(), id)
+            nested, if (servicesOnly && method.service()) "Service" else method.role(), id)
     }
 }
