@@ -125,10 +125,12 @@ class FlowWindow : ToolWindowFactory {
                 }
             }
         }
-        refresh.addActionListener {
+        fun scan(force: Boolean) {
             pending?.cancel(true)
             details.text = "Поиск REST-маршрутов…"
-            pending = ReadAction.nonBlocking<ServiceOverview> { serviceOverview(project) }
+            pending = ReadAction.nonBlocking<ServiceOverview> {
+                if (force) refreshOverview(project) else serviceOverview(project)
+            }
                 .inSmartMode(project).expireWith(project).coalesceBy(endpoints)
                 .finishOnUiThread(ModalityState.any()) {
                     val previous = endpoints.selectedItem
@@ -145,6 +147,7 @@ class FlowWindow : ToolWindowFactory {
                     }
                 }.submit(AppExecutorUtil.getAppExecutorService())
         }
+        refresh.addActionListener { scan(true) }
         project.messageBus.connect(toolWindow.disposable).subscribe(ProjectTopics.PROJECT_ROOTS,
             object : ModuleRootListener {
                 override fun rootsChanged(event: ModuleRootEvent) {
@@ -154,7 +157,7 @@ class FlowWindow : ToolWindowFactory {
                 }
             })
         manager.addContent(manager.factory.createContent(panel, "", false))
-        refresh.doClick(0)
+        scan(false)
     }
 
     private class Branch(val step: Step): DefaultMutableTreeNode("[${step.kind}] ${step.label}")

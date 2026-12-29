@@ -15,6 +15,11 @@ data class ServiceOverview(val endpoints: List<Endpoint>, val routes: List<Step>
 
 private val overviewKey = Key.create<CachedValue<ServiceOverview>>("execution.flow.routes")
 
+fun refreshOverview(project: Project): ServiceOverview {
+    project.putUserData(overviewKey, null)
+    return serviceOverview(project)
+}
+
 fun serviceOverview(project: Project): ServiceOverview =
     CachedValuesManager.getManager(project).getCachedValue(project,overviewKey, {
         val endpoints = Scanner(project).scan()
