@@ -4,12 +4,13 @@ import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
 import java.lang.instrument.Instrumentation;
 import java.util.*;
-import java.lang.ref.WeakReference;
+
 import static net.bytebuddy.matcher.ElementMatchers.*;
 
 public final class SpringHooks {
     private static final String SUPPORT = "org.springframework.statemachine.support.";
-    private static final List<WeakReference<Object>> maps = new ArrayList<>();
+    private static final IdentityRegistry maps = new IdentityRegistry();
+    private static final IdentityRegistry machines = new IdentityRegistry();
     private static final ThreadLocal<Boolean> recording = ThreadLocal.withInitial(() -> false);
 
     static void install(Instrumentation agent) {
@@ -25,16 +26,11 @@ public final class SpringHooks {
             .installOn(agent);
     }
 
-    public static synchronized boolean known(Object map, boolean add) {
-        maps.removeIf(ref -> ref.get() == null);
-        for (var ref : maps) if (ref.get() == map) return true;
-        if (add && maps.size() < 4096) maps.add(new WeakReference<>(map));
-        return false;
-    }
+    public static void register(Object map) { maps.id(map,true); }
 
     public static class Register {
         @Advice.OnMethodExit(suppress=Throwable.class)
-        public static void register(@Advice.Return Object map) { SpringHooks.known(map,true); }
+        public static void register(@Advice.Return Object map) { SpringHooks.register(map); }
     }
 
     public static class Operation {
@@ -47,7 +43,9 @@ public final class SpringHooks {
     }
 
     public static void operation(Object map,String op,Object[] args,Object result) {
-        if (recording.get() || !known(map,false)) return;
+        if (recording.get()) return;
+        long mapId = maps.id(map,false);
+        if (mapId == 0) return;
         recording.set(true);
         try {
             String key = args.length == 0 || op.equals("putAll") ? "*" : key(args[0]);
@@ -61,7 +59,7 @@ public final class SpringHooks {
                 !f.getClassName().startsWith("efa.") && !f.getClassName().startsWith(SUPPORT))
                 .findFirst().map(Object::toString).orElse("?"));
             Trace.emit(op.equals("putAll") ? "PUT_ALL" : op.toUpperCase(Locale.ROOT),
-                "map="+System.identityHashCode(map)+" key="+key+" "+data+" "+source);
+                "map="+mapId+" key="+key+" "+data+" "+source);
         } finally { recording.remove(); }
     }
 
@@ -96,7 +94,9 @@ public final class SpringHooks {
     public static void snapshot(String event,Object context) throws Exception {
         Object machine = read(context,"getStateMachine");
         Map<?,?> map = (Map<?,?>)read(read(context,"getExtendedState"),"getVariables");
-        String info = "machine="+System.identityHashCode(machine)+" map="+System.identityHashCode(map)
+        long mapId = maps.id(map,true);
+        if (mapId == 0) return;
+        String info = "machine="+machines.id(machine,true)+" map="+mapId
             +" "+Trace.value("source",read(read(context,"getSource"),"getId"))+" → "
             +Trace.value("target",read(read(context,"getTarget"),"getId"))+" event="+Trace.value("event",read(context,"getEvent"));
         Trace.emit(event,info);
