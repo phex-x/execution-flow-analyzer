@@ -27,7 +27,11 @@ class FlowWindow : ToolWindowFactory {
         val controls = JPanel().apply { add(endpoints); add(views); add(refresh); add(cancel); add(JLabel("Поиск")); add(find) }
         panel.add(JScrollPane(controls,JScrollPane.VERTICAL_SCROLLBAR_NEVER,JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED), BorderLayout.NORTH)
         var runtime = emptyList<Event>()
-        val center = JSplitPane(JSplitPane.HORIZONTAL_SPLIT,JScrollPane(tree),JScrollPane(details)).apply { resizeWeight = .65 }
+        val cards = JTabbedPane().apply {
+            addTab("Граф",JScrollPane(FlowCanvas(tree)))
+            addTab("Дерево",JScrollPane(tree))
+        }
+        val center = JSplitPane(JSplitPane.HORIZONTAL_SPLIT,cards,JScrollPane(details)).apply { resizeWeight = .65 }
         lateinit var update: () -> Unit
         val timeline = RuntimePanel(project) {
             runtime = it
