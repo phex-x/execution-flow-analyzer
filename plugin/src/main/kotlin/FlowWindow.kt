@@ -21,7 +21,7 @@ class FlowWindow : ToolWindowFactory {
         val cancel = JButton("Отмена")
         var pending: java.util.concurrent.Future<*>? = null
         cancel.addActionListener { pending?.cancel(true) }
-        val views = JComboBox(arrayOf("Call Graph","Data Flow","State Flow","ExtendedState","Runtime Calls","Runtime State","Runtime Keys"))
+        val views = JComboBox(arrayOf("Call Graph","Data Flow","State Flow","ExtendedState","Runtime Calls","Runtime State","Runtime Keys","Сравнение"))
         val tree = JTree(DefaultMutableTreeNode("Выберите endpoint"))
         val details = JTextArea(10,32).apply { isEditable = false; lineWrap = true }
         val controls = JPanel().apply { add(endpoints); add(views); add(refresh); add(cancel); add(JLabel("Поиск")); add(find) }
@@ -47,6 +47,7 @@ class FlowWindow : ToolWindowFactory {
             pending?.cancel(true)
             pending = ReadAction.nonBlocking<Step?> {
                 endpoint.method.element?.let { method ->
+                    if (mode == 7) return@let comparison(method,cache.analyze(method,0),events)
                     if (mode >= 4) return@let observedTree(method,events,mode)
                     cache.analyze(method,mode)
                 }

@@ -82,6 +82,15 @@ public class ScannerTest extends LightJavaCodeInsightFixtureTestCase {
         assertEquals(2, keys.get(0).getChildren().size());
         var graph = new Calls().trace(endpoints.get(0).getMethod().getElement(), java.util.Set.of(), "");
         assertTrue(DataFlowKt.dataFlow(graph).getChildren().stream().anyMatch(node -> node.getLabel().equals("id → work(i)")));
+        var entry = new Event("1","1","1","1","0","Orders.read(int)","ENTER","");
+        var nested = new Event("2","1","1","2","1","Orders.work(int)","ENTER","");
+        var other = new Event("3","1","1","3","2","Other.unknown()","ENTER","");
+        var result = ComparisonKt.comparison(endpoints.get(0).getMethod().getElement(),graph,
+            java.util.List.of(entry,nested,other));
+        var matched = result.getChildren().get(0).getChildren().get(0);
+        assertTrue(matched.getLabel().contains("Вызов обнаружен"));
+        assertTrue(matched.getChildren().get(0).getLabel().contains("Не наблюдался"));
+        assertEquals("Other.unknown()",result.getChildren().get(1).getChildren().get(0).getLabel());
         var child = graph.getChildren().get(0);
         assertEquals("Orders.work(int)", child.getKey());
         assertTrue(child.getLabel().contains("id > 0"));
