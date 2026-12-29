@@ -18,7 +18,7 @@ class AnalysisCache {
         cache[key]?.let { return it }
         val result = when (mode) {
             1 -> dataFlow(analyze(method,0))
-            2 -> stateFlow(method)
+            2 -> scopeTransitions(analyze(method,0),stateFlow(method))
             3 -> history(method)
             else -> Calls().trace(method)
         }

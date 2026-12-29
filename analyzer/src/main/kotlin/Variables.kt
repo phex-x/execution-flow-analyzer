@@ -1,11 +1,24 @@
 package flow
 
 import com.intellij.psi.*
+import com.intellij.psi.search.searches.ReferencesSearch
 
-private fun variables(expression: PsiExpression?, depth: Int = 0): Boolean {
-    if (depth > 8) return false
+
+private fun variables(expression: PsiExpression?, visited: Set<PsiVariable> = emptySet()): Boolean {
+    if (visited.size > 8) return false
     return when (expression) {
-        is PsiReferenceExpression -> variables((expression.resolve() as? PsiVariable)?.initializer,depth+1)
+        is PsiReferenceExpression -> {
+            val variable = expression.resolve() as? PsiVariable ?: return false
+            if (variable in visited) return false
+            if (variable is PsiParameter && variable.declarationScope is PsiMethod) {
+                val method = variable.declarationScope as PsiMethod
+                val index = method.parameterList.getParameterIndex(variable)
+                ReferencesSearch.search(method).asSequence().take(80).any { reference ->
+                    val call = reference.element.parent as? PsiCallExpression
+                    variables(call?.argumentList?.expressions?.getOrNull(index),visited + variable)
+                }
+            } else variables(variable.initializer,visited + variable)
+        }
         is PsiMethodCallExpression -> {
             val receiver = expression.methodExpression.qualifierExpression
             expression.methodExpression.referenceName == "getVariables" &&

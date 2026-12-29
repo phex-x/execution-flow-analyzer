@@ -38,6 +38,19 @@ public class ScannerTest extends LightJavaCodeInsightFixtureTestCase {
         assertTrue(new Calls().trace(root,java.util.Set.of(),"").getChildren().stream().anyMatch(node -> node.getLabel().contains("Orders.create")));
     }
 
+    public void testForwardedVariables() {
+        var type = myFixture.addClass("""
+            public class Forward {
+                interface Variables { void put(String key, int value); }
+                interface ExtendedState { Variables getVariables(); }
+                void start(ExtendedState extendedState) { record(extendedState.getVariables()); }
+                void record(Variables values) { values.put("clientId",5); }
+            }
+            """);
+        var root = type.findMethodsByName("start",false)[0];
+        assertEquals("clientId",VariablesKt.history(root).getChildren().get(0).getLabel());
+    }
+
     public void testDataAtCallSite() {
         var type = myFixture.addClass("""
             public class Transfer {

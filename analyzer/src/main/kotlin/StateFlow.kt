@@ -47,3 +47,18 @@ fun stateFlow(root: PsiMethod): Step {
     }
     return Step("Возможные переходы проекта",root.pointer(),root.identity(),nodes,"State Machine")
 }
+
+fun scopeTransitions(graph: Step, state: Step): Step {
+    val reachable = hashSetOf<String>()
+    fun collect(step: Step) {
+        reachable.add(step.key)
+        step.children.forEach(::collect)
+    }
+    collect(graph)
+    val (linked,other) = state.children.partition { it.key in reachable }
+    val sections = buildList {
+        if (linked.isNotEmpty()) add(state.copy(label="В методах маршрута",children=linked))
+        if (other.isNotEmpty()) add(state.copy(label="Остальные кандидаты проекта",children=other))
+    }
+    return state.copy(children=sections)
+}
