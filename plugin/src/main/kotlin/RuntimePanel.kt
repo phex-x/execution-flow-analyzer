@@ -8,6 +8,11 @@ import java.awt.BorderLayout
 
 class RuntimePanel(private val project: Project, private val onEvents: (List<Event>) -> Unit) : JPanel(BorderLayout()) {
     private val rows = JList<Event>()
+    private val tabs = JTabbedPane()
+    private val duration = DurationChart { event ->
+        tabs.selectedIndex = 0
+        rows.setSelectedValue(event,true)
+    }
     private val status = JLabel("Трассировка выключена")
     private val traces = JComboBox(arrayOf("Все вызовы"))
     private val search = JTextField(18)
@@ -18,7 +23,9 @@ class RuntimePanel(private val project: Project, private val onEvents: (List<Eve
         val toggle = JToggleButton("Агент",project.getUserData(sessionKey) != null)
         val load = JButton("Прочитать трассу")
         add(JPanel().apply { add(toggle); add(load); add(traces); add(JLabel("Фильтр")); add(search); add(status) },BorderLayout.NORTH)
-        add(JScrollPane(rows))
+        tabs.addTab("Timeline",JScrollPane(rows))
+        tabs.addTab("Длительность",JScrollPane(duration))
+        add(tabs)
         toggle.addActionListener {
             if (!toggle.isSelected) {
                 project.putUserData(sessionKey,null)
@@ -52,6 +59,16 @@ class RuntimePanel(private val project: Project, private val onEvents: (List<Eve
                 status.text = failure.message
             }
         }
+        val open = JButton("Открыть TSV")
+        tabs.addTab("Файл",JPanel().apply { add(open) })
+        open.addActionListener {
+            val chooser = JFileChooser()
+            if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+                last = chooser.selectedFile.toPath()
+                tabs.selectedIndex = 0
+                load.doClick(0)
+            }
+        }
         load.addActionListener {
             val path = last ?: return@addActionListener
             ApplicationManager.getApplication().executeOnPooledThread {
@@ -77,6 +94,7 @@ class RuntimePanel(private val project: Project, private val onEvents: (List<Eve
         val selection = recorded.filter { traces.selectedIndex <= 0 || it.trace == traces.selectedItem }
         val visible = selection.filter { it.toString().contains(search.text,true) }
         rows.setListData(visible.toTypedArray())
+        duration.display(selection)
         onEvents(selection)
     }
 }
