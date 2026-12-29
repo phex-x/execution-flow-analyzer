@@ -3,12 +3,11 @@
   <name>Execution Flow Analyzer</name>
   <vendor>Execution Flow</vendor>
   <description>Inspect Java Spring MVC endpoints, possible calls, data flow, state transitions and runtime traces captured by the bundled Java agent.</description>
-  <version>1.0.2</version>
+  <version>1.0.3</version>
   <idea-version since-build="242"/>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.java</depends>
   <extensions defaultExtensionNs="com.intellij">
-    <postStartupActivity implementation="flow.ScanOnOpen"/>
     <java.programPatcher implementation="flow.TracePatcher"/>
     <toolWindow id="Execution Flow" anchor="bottom" factoryClass="flow.FlowWindow"/>
   </extensions>

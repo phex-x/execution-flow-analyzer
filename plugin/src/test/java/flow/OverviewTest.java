@@ -37,8 +37,9 @@ public class OverviewTest extends LightJavaCodeInsightFixtureTestCase {
             }
             """);
         var overview = ServiceOverviewKt.serviceOverview(getProject());
-        assertEquals(2,overview.getRoutes().size());
-        var first = overview.getRoutes().get(0);
+        var routes = overview.loadRoutes(List.of(0,1));
+        assertEquals(2,routes.size());
+        var first = routes.get(0);
         assertTrue(first.getLabel().contains("GET /a"));
         assertEquals(1,first.getChildren().size());
         var process = first.getChildren().get(0);
@@ -47,7 +48,7 @@ public class OverviewTest extends LightJavaCodeInsightFixtureTestCase {
         var third = process.getChildren().get(0).getChildren().get(0);
         assertTrue(third.getLabel().contains("ThirdService.run"));
         assertTrue(third.getChildren().isEmpty());
-        assertTrue(overview.getRoutes().get(1).getChildren().isEmpty());
+        assertTrue(routes.get(1).getChildren().isEmpty());
     }
 
     public void testLibraryWithAttachedSourcesIsTerminal() throws Exception {
@@ -67,7 +68,7 @@ public class OverviewTest extends LightJavaCodeInsightFixtureTestCase {
                 @GetMapping("/charge") void charge() { vendor.BillingService.charge(); }
             }
             """);
-        var calls = ServiceOverviewKt.serviceOverview(getProject()).getRoutes().get(0).getChildren();
+        var calls = ServiceOverviewKt.serviceOverview(getProject()).loadRoutes(List.of(0)).get(0).getChildren();
         assertEquals(1,calls.size());
         assertEquals("Библиотека",calls.get(0).getKind());
         assertEquals("vendor.BillingService.charge()",calls.get(0).getKey());

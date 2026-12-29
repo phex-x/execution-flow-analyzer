@@ -35,7 +35,7 @@ public class UnresolvedSpringTest extends LightJavaCodeInsightFixtureTestCase {
         assertEquals(List.of("AccountController · GET /me","ItemsController · GET /items/{id}",
             "ItemsController · POST /items","StatusController · GET /ready"),
             result.getEndpoints().stream().map(Endpoint::getTitle).toList());
-        assertEquals("CatalogService.load",result.getRoutes().get(1).getChildren().get(0).getLabel());
+        assertEquals("CatalogService.load",result.loadRoutes(List.of(1)).get(1).getChildren().get(0).getLabel());
     }
 
     public void testManualRefreshReplacesCachedOverview() {

@@ -16,7 +16,7 @@ dependencies {
 }
 intellijPlatform {
     buildSearchableOptions = false
-    pluginConfiguration { version = "1.0.2" }
+    pluginConfiguration { version = "1.0.3" }
 }
 tasks.processResources {
     from(project(":runtime-agent").tasks.named("jar")) { into("agent") }
