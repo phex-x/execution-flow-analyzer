@@ -8,7 +8,8 @@ import com.intellij.psi.util.PsiTreeUtil
 data class Step(
     val label: String, val location: SmartPsiElementPointer<PsiElement>,
     val detail: String, val children: List<Step> = emptyList(),
-    val kind: String = "Method", val key: String = ""
+    val kind: String = "Method", val key: String = "",
+    val arguments: List<String> = emptyList(), val callOffset: Int = -1
 )
 
 fun PsiElement.pointer() = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(this)
@@ -42,6 +43,13 @@ class Calls {
         }
         val nested = mutableListOf<Step>()
         if (stop.isEmpty()) method.body?.accept(object : JavaRecursiveElementWalkingVisitor() {
+            override fun visitMethodReferenceExpression(expression: PsiMethodReferenceExpression) {
+                super.visitMethodReferenceExpression(expression)
+                val target = expression.resolve() as? PsiMethod ?: return
+                if (remaining > 0 && target.body != null && target.containingFile !is PsiCompiledElement)
+                    nested.add(trace(target, ancestors + id, "λ "+expression.text+" → "))
+            }
+
             override fun visitCallExpression(call: PsiCallExpression) {
                 super.visitCallExpression(call)
                 ProgressManager.checkCanceled()
@@ -54,7 +62,10 @@ class Calls {
                             else (if (PsiTreeUtil.isAncestor(it.elseBranch,call,false)) "else " else "if ") + it.condition?.text
                         is PsiLambdaExpression -> "λ"
                         is PsiLoopStatement -> "loop"
-                        is PsiConditionalExpression -> it.condition.text
+                        is PsiConditionalExpression -> (if (PsiTreeUtil.isAncestor(it.elseExpression,call,false)) "else " else "if ") + it.condition.text
+                        is PsiSwitchBlock -> "switch " + it.expression?.text
+                        is PsiCatchSection -> "catch " + it.parameter?.text
+                        is PsiTryStatement -> if (PsiTreeUtil.isAncestor(it.finallyBlock,call,false)) "finally" else "try"
                         else -> null
                     } }.joinToString(" ")
                 val context = if (branch.isEmpty()) "" else "[$branch] "
@@ -64,7 +75,9 @@ class Calls {
                         OverridingMethodsSearch.search(target).findAll().filter { it.body != null }.take(30)
                     for (candidate in listOf(target) + variants) {
                         if (remaining <= 0) break
-                        nested.add(trace(candidate, ancestors + id, context + if (candidate == target) "" else "◇ "))
+                        val child = trace(candidate, ancestors + id, context + if (candidate == target) "" else "◇ ")
+                        nested.add(child.copy(callOffset = call.textOffset, arguments = call.argumentList?.expressions.orEmpty().map { it.text },
+                            detail = child.detail + "\nВызов: " + call.source() + "\n" + call.text.take(500)))
                     }
                 } else if (!owner.startsWith("java.") && (!owner.startsWith("org.springframework.") ||
                         listOf("kafka","statemachine","web.client","data.","web.reactive").any { it in owner })) {

@@ -38,6 +38,22 @@ public class ScannerTest extends LightJavaCodeInsightFixtureTestCase {
         assertTrue(new Calls().trace(root,java.util.Set.of(),"").getChildren().stream().anyMatch(node -> node.getLabel().contains("Orders.create")));
     }
 
+    public void testDataAtCallSite() {
+        var type = myFixture.addClass("""
+            public class Transfer {
+                void create(int input) { int copy = input; use(copy); copy = 12; use(copy); }
+                void use(int value) { store(value); }
+                void store(int id) {}
+            }
+            """);
+        var graph = new Calls().trace(type.findMethodsByName("create",false)[0],java.util.Set.of(),"");
+        var usages = DataFlowKt.dataFlow(graph).getChildren().stream()
+            .filter(step -> step.getKey().equals("Transfer.use(int)")).toList();
+        assertEquals(2,usages.size());
+        assertEquals("input → copy → value",usages.get(0).getChildren().get(0).getLabel());
+        assertEquals("12 → copy → value",usages.get(1).getChildren().get(0).getLabel());
+    }
+
     public void testController() {
         String pkg = "package org.springframework.web.bind.annotation; ";
         myFixture.addClass(pkg + "public @interface RestController {}");
