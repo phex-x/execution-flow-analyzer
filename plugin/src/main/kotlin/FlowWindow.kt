@@ -3,6 +3,9 @@ package flow
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ModuleRootEvent
+import com.intellij.openapi.roots.ModuleRootListener
+import com.intellij.ProjectTopics
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -14,15 +17,16 @@ class FlowWindow : ToolWindowFactory {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val manager = toolWindow.contentManager
         val panel = panel(project.name)
-        val endpoints = JComboBox<Endpoint>()
+        val endpoints = JComboBox<String>()
+        var routes = ServiceOverview(emptyList(),emptyList())
         val refresh = JButton("Обновить")
         val cache = AnalysisCache()
         val find = JTextField(14)
         val cancel = JButton("Отмена")
         var pending: java.util.concurrent.Future<*>? = null
         cancel.addActionListener { pending?.cancel(true) }
-        val views = JComboBox(arrayOf("Call Graph","Data Flow","State Flow","ExtendedState","Runtime Calls","Runtime State","Runtime Keys","Сравнение"))
-        val tree = JTree(DefaultMutableTreeNode("Выберите endpoint"))
+        val views = JComboBox(arrayOf("Сервисы","Call Graph","Data Flow","State Flow","ExtendedState","Runtime Calls","Runtime State","Runtime Keys","Сравнение"))
+        val tree = JTree(DefaultMutableTreeNode("Поиск REST-маршрутов…"))
         val details = JTextArea(10,32).apply { isEditable = false; lineWrap = true }
         val controls = JPanel().apply { add(endpoints); add(views); add(refresh); add(cancel); add(JLabel("Поиск")); add(find) }
         panel.add(JScrollPane(controls,JScrollPane.VERTICAL_SCROLLBAR_NEVER,JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED), BorderLayout.NORTH)
@@ -37,14 +41,39 @@ class FlowWindow : ToolWindowFactory {
             runtime = it
             update()
         }
-        panel.add(JSplitPane(JSplitPane.VERTICAL_SPLIT,center,timeline).apply { resizeWeight = .7 })
+        val split = JSplitPane(JSplitPane.VERTICAL_SPLIT,center,timeline).apply { resizeWeight = .7 }
+        timeline.isVisible = false
+        split.dividerSize = 0
+        panel.add(split)
         var selectedMethod = ""
         fun analyze() {
-            val endpoint = endpoints.selectedItem as? Endpoint ?: return
-            val mode = views.selectedIndex
+            val mode = views.selectedIndex - 1
+            val dynamic = mode >= 4
+            if (timeline.isVisible != dynamic) {
+                timeline.isVisible = dynamic
+                split.dividerSize = if (dynamic) 7 else 0
+                split.setDividerLocation(if (dynamic) .65 else 1.0)
+            }
+            pending?.cancel(true)
+            if (routes.endpoints.isEmpty()) return
+            if (mode == -1) {
+                val route = routes.routes.getOrNull(endpoints.selectedIndex - 1)
+                val root = if (route == null) {
+                    DefaultMutableTreeNode("REST · ${routes.routes.size}").apply {
+                        routes.routes.forEach { add(branch(it,emptyMap())) }
+                    }
+                } else branch(route,emptyMap())
+                tree.model = DefaultTreeModel(root)
+                details.text = route?.detail ?: "Маршрутов: ${routes.routes.size}\nСтатический анализ · до трёх уровней сервисов"
+                return
+            }
+            if (endpoints.selectedIndex == 0) {
+                endpoints.selectedIndex = 1
+                return
+            }
+            val endpoint = routes.endpoints.getOrNull(endpoints.selectedIndex - 1) ?: return
             val events = runtime
             val observed = if (mode <= 1) events.groupBy { it.method } else emptyMap()
-            pending?.cancel(true)
             pending = ReadAction.nonBlocking<Step?> {
                 endpoint.method.element?.let { method ->
                     if (mode == 7) return@let comparison(method,cache.analyze(method,0),events)
@@ -53,7 +82,7 @@ class FlowWindow : ToolWindowFactory {
                 }
             }.inSmartMode(project).expireWith(project).coalesceBy(tree)
                 .finishOnUiThread(ModalityState.any()) { step ->
-                    if (step != null && endpoint == endpoints.selectedItem && mode == views.selectedIndex) {
+                    if (step != null && endpoint == routes.endpoints.getOrNull(endpoints.selectedIndex-1) && mode == views.selectedIndex-1) {
                         val root = branch(step,observed)
                         tree.model = DefaultTreeModel(root)
                         details.text = endpoint.inputs.joinToString("\n")
@@ -80,7 +109,10 @@ class FlowWindow : ToolWindowFactory {
         }
         update = ::analyze
         endpoints.addActionListener { selectedMethod = ""; analyze() }
-        views.addActionListener { analyze() }
+        views.addActionListener {
+            if (views.selectedIndex == 0 && endpoints.selectedIndex > 0) endpoints.selectedIndex = 0
+            else analyze()
+        }
         tree.addTreeSelectionListener {
             val step = (tree.lastSelectedPathComponent as? Branch)?.step ?: return@addTreeSelectionListener
             selectedMethod = step.key
@@ -95,13 +127,32 @@ class FlowWindow : ToolWindowFactory {
         }
         refresh.addActionListener {
             pending?.cancel(true)
-            pending = ReadAction.nonBlocking<List<Endpoint>> { Scanner(project).scan() }
+            details.text = "Поиск REST-маршрутов…"
+            pending = ReadAction.nonBlocking<ServiceOverview> { serviceOverview(project) }
                 .inSmartMode(project).expireWith(project).coalesceBy(endpoints)
                 .finishOnUiThread(ModalityState.any()) {
-                    endpoints.model = DefaultComboBoxModel(it.toTypedArray())
-                    analyze()
+                    val previous = endpoints.selectedItem
+                    routes = it
+                    if (it.endpoints.isEmpty()) {
+                        endpoints.model = DefaultComboBoxModel()
+                        tree.model = DefaultTreeModel(DefaultMutableTreeNode("REST-маршруты не найдены"))
+                        details.text = "Проверьте исходники Java и зависимости Spring MVC."
+                    } else {
+                        val titles = listOf("Все маршруты") + it.endpoints.map { route -> route.title }
+                        endpoints.model = DefaultComboBoxModel(titles.toTypedArray())
+                        if (previous in titles) endpoints.selectedItem = previous
+                        analyze()
+                    }
                 }.submit(AppExecutorUtil.getAppExecutorService())
         }
+        project.messageBus.connect(toolWindow.disposable).subscribe(ProjectTopics.PROJECT_ROOTS,
+            object : ModuleRootListener {
+                override fun rootsChanged(event: ModuleRootEvent) {
+                    SwingUtilities.invokeLater {
+                        if (!project.isDisposed && !toolWindow.isDisposed) refresh.doClick(0)
+                    }
+                }
+            })
         manager.addContent(manager.factory.createContent(panel, "", false))
         refresh.doClick(0)
     }

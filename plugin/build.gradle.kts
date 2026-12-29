@@ -16,7 +16,7 @@ dependencies {
 }
 intellijPlatform {
     buildSearchableOptions = false
-    pluginConfiguration { version = "1.0.0" }
+    pluginConfiguration { version = "1.0.1" }
 }
 tasks.processResources {
     from(project(":runtime-agent").tasks.named("jar")) { into("agent") }
@@ -27,3 +27,15 @@ tasks.test {
     systemProperty("demoSources",demo)
 }
 tasks.buildPlugin { archiveFileName.set("ExecutionFlow.zip") }
+
+val testLibrary = tasks.register<JavaCompile>("compileTestLibrary") {
+    source("src/testLibrary/java")
+    classpath = files()
+    options.release.set(17)
+    destinationDirectory.set(layout.buildDirectory.dir("testLibrary/classes"))
+}
+tasks.test {
+    dependsOn(testLibrary)
+    inputs.files(testLibrary)
+    systemProperty("testLibrary", projectDir.absolutePath)
+}
