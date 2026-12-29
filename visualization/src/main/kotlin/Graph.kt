@@ -12,6 +12,9 @@ import javax.swing.tree.TreePath
 class FlowCanvas(private val tree: JTree) : JPanel() {
     private val boxes = linkedMapOf<DefaultMutableTreeNode, Rectangle>()
     private val collapsed = mutableSetOf<DefaultMutableTreeNode>()
+    private val rows = mutableListOf<DefaultMutableTreeNode>()
+    private val trunks = mutableListOf<Rectangle>()
+    private var graphSize = Dimension()
     private var scale = 1.0
     private var drag: Point? = null
 
@@ -48,7 +51,7 @@ class FlowCanvas(private val tree: JTree) : JPanel() {
             override fun mouseWheelMoved(e: MouseWheelEvent) {
                 val old = scale
                 scale = (scale - e.preciseWheelRotation * .10).coerceIn(.35,2.5)
-                layoutGraph()
+                resizeGraph()
                 val rect = visibleRect
                 rect.translate((e.x * (scale/old-1)).toInt(), (e.y * (scale/old-1)).toInt())
                 scrollRectToVisible(rect)
@@ -63,8 +66,31 @@ class FlowCanvas(private val tree: JTree) : JPanel() {
     private fun scaled(box: Rectangle) = Rectangle((box.x*scale).toInt(),(box.y*scale).toInt(),
         (box.width*scale).toInt(),(box.height*scale).toInt())
 
-    private fun layoutGraph() {
+    private fun firstRow(y: Int): Int {
+        var first = 0
+        var last = rows.size
+        while (first < last) {
+            val middle = (first+last)/2
+            if (boxes.getValue(rows[middle]).y + 48 < y) first = middle+1 else last = middle
+        }
+        return first
+    }
+
+    fun visibleRoutes(): List<DefaultMutableTreeNode> = buildList {
+        val visible = visibleRect
+        val top = (visible.y / scale).toInt()
+        val bottom = ((visible.y + visible.height) / scale).toInt()
+        for (index in firstRow(top) until rows.size) {
+            val node = rows[index]
+            if (boxes.getValue(node).y > bottom) break
+            if (node.parent === tree.model.root) add(node)
+        }
+    }
+
+    fun layoutGraph() {
         boxes.clear()
+        rows.clear()
+        trunks.clear()
         var row = 0
         fun place(node: DefaultMutableTreeNode, depth: Int) {
             val first = row
@@ -72,10 +98,25 @@ class FlowCanvas(private val tree: JTree) : JPanel() {
                 for (child in node.children()) place(child as DefaultMutableTreeNode,depth+1)
             }
             if (first == row) row++
-            boxes[node] = Rectangle(24+depth*282,20+(first+row-1)*35,236,48)
+            val y = if (depth <= 1) first*70 else (first+row-1)*35
+            val box = Rectangle(24+depth*282,20+y,236,48)
+            boxes[node] = box
+            rows.add(node)
+            if (node !in collapsed && node.childCount > 0) {
+                val top = boxes.getValue(node.firstChild as DefaultMutableTreeNode).y + 24
+                val bottom = boxes.getValue(node.lastChild as DefaultMutableTreeNode).y + 24
+                val start = minOf(top,box.y+24)
+                trunks.add(Rectangle(box.x+258,start,1,bottom-start+1))
+            }
         }
         place(tree.model.root as DefaultMutableTreeNode,0)
-        preferredSize = Dimension(((boxes.values.maxOf { it.x }+265)*scale).toInt(),((row*70+25)*scale).toInt())
+        rows.sortBy { boxes.getValue(it).y }
+        graphSize = Dimension(boxes.values.maxOf { it.x }+265,row*70+25)
+        resizeGraph()
+    }
+
+    private fun resizeGraph() {
+        preferredSize = Dimension((graphSize.width*scale).toInt(),(graphSize.height*scale).toInt())
         revalidate()
         repaint()
     }
@@ -85,18 +126,25 @@ class FlowCanvas(private val tree: JTree) : JPanel() {
         val g = graphics.create() as Graphics2D
         g.scale(scale,scale)
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON)
-        g.color = Color(120,137,156)
-        for ((node, box) in boxes) {
-            val parent = boxes[node.parent] ?: continue
-            val start = parent.x + parent.width
-            val middle = start + 22
-            val top = parent.y + 24
-            val end = box.y + 24
-            g.drawPolyline(intArrayOf(start,middle,middle,box.x),intArrayOf(top,top,end,end),4)
-            g.fillPolygon(intArrayOf(box.x,box.x-7,box.x-7),intArrayOf(end,end-4,end+4),3)
+        val clip = g.clipBounds
+        val edge = Color(120,137,156)
+        g.color = edge
+        for (line in trunks) {
+            if (clip.intersects(line)) g.drawLine(line.x,line.y,line.x,line.y+line.height-1)
         }
-        for ((node, box) in boxes) {
-            if (!g.clipBounds.intersects(box)) continue
+        for (index in firstRow(clip.y) until rows.size) {
+            val node = rows[index]
+            val box = boxes.getValue(node)
+            if (box.y > clip.y + clip.height) break
+            val y = box.y + 24
+            g.color = edge
+            if (node.parent != null) {
+                g.drawLine(box.x-24,y,box.x,y)
+                g.drawLine(box.x-6,y-4,box.x,y)
+                g.drawLine(box.x-6,y+4,box.x,y)
+            }
+            if (!node.isLeaf && node !in collapsed) g.drawLine(box.x+236,y,box.x+258,y)
+            if (!clip.intersects(box)) continue
             val text = node.toString()
             val color = when {
                 "ERROR" in text || "⚠" in text || "Отклонено" in text -> Color(190,64,69)
@@ -111,8 +159,12 @@ class FlowCanvas(private val tree: JTree) : JPanel() {
             g.drawRoundRect(box.x,box.y,box.width,box.height,12,12)
             g.color = if (tree.lastSelectedPathComponent === node) Color.WHITE else foreground
             val caption = (if (node in collapsed) "+ " else "") + text.take(100)
-            var length = caption.length
-            while (length > 0 && g.fontMetrics.stringWidth(caption.take(length)) > box.width-34) length--
+            var length = 0
+            var limit = caption.length
+            while (length < limit) {
+                val mid = (length+limit+1)/2
+                if (g.fontMetrics.stringWidth(caption.take(mid)) <= box.width-34) length = mid else limit = mid-1
+            }
             g.drawString(caption.take(length) + if (length < caption.length) "…" else "",box.x+10,box.y+29)
         }
         g.dispose()

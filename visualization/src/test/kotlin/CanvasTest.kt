@@ -8,6 +8,22 @@ import javax.swing.*
 import javax.swing.tree.DefaultMutableTreeNode
 
 class CanvasTest {
+    @Test fun viewportLimitsRoutesEvenWhenScrolledHorizontally() {
+        SwingUtilities.invokeAndWait {
+            val root = DefaultMutableTreeNode("REST")
+            repeat(1000) { root.add(DefaultMutableTreeNode("endpoint $it")) }
+            val canvas = FlowCanvas(JTree(root))
+            val viewport = JViewport().apply {
+                view = canvas
+                setSize(250,135)
+                viewSize = canvas.preferredSize
+            }
+            assertEquals(listOf("endpoint 0","endpoint 1"),canvas.visibleRoutes().map { it.toString() })
+            viewport.viewPosition = java.awt.Point(260,7000)
+            assertEquals(listOf("endpoint 100","endpoint 101"),canvas.visibleRoutes().map { it.toString() })
+        }
+    }
+
     @Test fun canvasAndOutlineShareSelection() {
         SwingUtilities.invokeAndWait {
             val root = DefaultMutableTreeNode("Controller")
