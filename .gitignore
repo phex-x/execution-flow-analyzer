@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+.idea/
+.intelliJPlatform/
+.intellijPlatform/
+**/build/
+*.log
+*.jsonl
+*.tsv
+*.hprof
+.DS_Store
+.env
+local.properties

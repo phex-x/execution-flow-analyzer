@@ -1,0 +1,12 @@
+plugins {
+    kotlin("jvm") version "2.1.20" apply false
+}
+subprojects {
+    apply(plugin = "org.jetbrains.kotlin.jvm")
+    repositories { mavenCentral() }
+    dependencies {
+        "testImplementation"("org.junit.jupiter:junit-jupiter:5.11.4")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher:1.11.4")
+    }
+    tasks.withType<Test>().configureEach { useJUnitPlatform() }
+}
