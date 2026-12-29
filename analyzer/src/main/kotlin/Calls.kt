@@ -50,10 +50,33 @@ private fun PsiMethod.service(): Boolean {
 }
 
 class Calls(private val servicesOnly: Boolean = false) {
-    private var remaining = if (servicesOnly) 100 else 1200
+    private var remaining = 0
+    private val overrides = mutableMapOf<PsiMethod,List<PsiMethod>>()
+    private val serviceTypes = mutableMapOf<PsiClass,Boolean>()
+    private val roles = mutableMapOf<PsiClass,String>()
+
+    private fun PsiMethod.isService(): Boolean {
+        val owner = containingClass ?: return false
+        return serviceTypes.getOrPut(owner) { service() }
+    }
+
+    private fun PsiMethod.nodeRole(): String {
+        val owner = containingClass ?: return "Method"
+        return roles.getOrPut(owner) { role() }
+    }
+
+    private fun implementations(target: PsiMethod): List<PsiMethod> = overrides.getOrPut(target) {
+        if (target.isConstructor || target.hasModifierProperty("static") ||
+            target.hasModifierProperty("private") || target.hasModifierProperty("final") ||
+            target.containingClass?.hasModifierProperty("final") == true) emptyList()
+        else OverridingMethodsSearch.search(target,GlobalSearchScope.projectScope(target.project),true)
+            .asSequence().filter { it.projectSource() && it.body != null }.take(30).toList()
+    }
+
     private val depth = if (servicesOnly) 3 else 24
     fun trace(method: PsiMethod, ancestors: Set<String> = emptySet(), prefix: String = ""): Step {
         ProgressManager.checkCanceled()
+        if (ancestors.isEmpty()) remaining = if (servicesOnly) 100 else 1200
         val id = method.identity()
         remaining--
         val stop = when {
@@ -76,23 +99,20 @@ class Calls(private val servicesOnly: Boolean = false) {
                         kind = if (target == null) "Не разрешён" else "Библиотека",key = target?.identity().orEmpty()))
                     return
                 }
-                val variants = if (target.hasModifierProperty("static") || target.isConstructor ||
-                    target.hasModifierProperty("private") || target.hasModifierProperty("final")) emptyList() else
-                    OverridingMethodsSearch.search(target,GlobalSearchScope.projectScope(method.project),true)
-                        .asSequence().filter { it.projectSource() && it.body != null }.take(30).toList()
+                val variants = implementations(target)
                 for (candidate in listOf(target) + variants) {
                     if (remaining <= 0) break
                     if (servicesOnly && candidate == target && target.body == null && variants.isNotEmpty()) continue
                     val prefix = context + if (candidate == target) "" else "◇ "
-                    val child = if (servicesOnly && !candidate.service()) {
+                    val child = if (servicesOnly && !candidate.isService()) {
                         if (candidate == target && variants.isNotEmpty()) continue
-                        if (candidate.role() !in listOf("Repository","Kafka","Client","StateMachine")) continue
+                        if (candidate.nodeRole() !in listOf("Repository","Kafka","Client","StateMachine")) continue
                         remaining--
                         Step(prefix + candidate.containingClass?.name + "." + candidate.name,candidate.pointer(),
-                            candidate.identity() + "\n" + candidate.source(),kind=candidate.role(),key=candidate.identity())
+                            candidate.identity() + "\n" + candidate.source(),kind=candidate.nodeRole(),key=candidate.identity())
                     } else trace(candidate, ancestors + id, prefix)
                     nested.add(child.copy(callOffset = site.textOffset,
-                        arguments = (site as? PsiCallExpression)?.argumentList?.expressions.orEmpty().map { it.text },
+                        arguments = if (servicesOnly) emptyList() else (site as? PsiCallExpression)?.argumentList?.expressions.orEmpty().map { it.text },
                         detail = child.detail + "\nВызов: " + site.source() + "\n" + site.text.take(500)))
                 }
             }
@@ -125,6 +145,6 @@ class Calls(private val servicesOnly: Boolean = false) {
         })
         return Step(prefix + method.containingClass?.name + "." + method.name + stop,
             method.pointer(), id + "\n" + method.source() + "\n" + method.returnType?.presentableText,
-            nested, if (servicesOnly && method.service()) "Service" else method.role(), id)
+            nested, if (servicesOnly && method.isService()) "Service" else method.nodeRole(), id)
     }
 }

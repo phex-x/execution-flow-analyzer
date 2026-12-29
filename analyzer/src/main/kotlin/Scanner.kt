@@ -2,6 +2,8 @@ package flow
 
 import com.intellij.psi.*
 import com.intellij.psi.search.FilenameIndex
+import com.intellij.psi.search.PsiSearchHelper
+import com.intellij.psi.search.searches.ClassInheritorsSearch
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.progress.ProgressManager
@@ -60,47 +62,76 @@ private fun PsiAnnotation.valuesOf(name: String): List<String> {
 private fun PsiAnnotation.paths() = valuesOf("path").ifEmpty { valuesOf("value") }.ifEmpty { listOf("") }
 
 class Scanner(private val project: Project) {
-    private fun javaFiles(): Collection<VirtualFile> {
-        val indexed = FilenameIndex.getAllFilesByExt(project,"java",GlobalSearchScope.projectScope(project))
-        val base = project.basePath ?: return indexed
+    private fun candidates(): Set<PsiClass> {
+        val scope = GlobalSearchScope.projectScope(project)
+        val helper = PsiSearchHelper.getInstance(project)
+        val files = java.util.concurrent.ConcurrentHashMap.newKeySet<VirtualFile>()
+        for (annotation in controllers) {
+            helper.processAllFilesWithWord(annotation.substringAfterLast('.'),scope,{ file ->
+                if (file is PsiJavaFile) files.add(file.virtualFile)
+                true
+            },true)
+        }
+        if (files.isEmpty()) addUnindexedSources(files,scope)
+        val manager = PsiManager.getInstance(project)
+        val candidates = linkedSetOf<PsiClass>()
+        for (file in files) {
+            ProgressManager.checkCanceled()
+            val java = manager.findFile(file) as? PsiJavaFile ?: continue
+            for (type in java.classes) {
+                if (!type.isController()) continue
+                candidates.add(type)
+                if (!type.hasModifierProperty(PsiModifier.FINAL)) {
+                    ClassInheritorsSearch.search(type,scope,true).forEach { child ->
+                        candidates.add(child)
+                        true
+                    }
+                }
+            }
+        }
+        return candidates
+    }
+
+    private fun addUnindexedSources(files: MutableSet<VirtualFile>, scope: GlobalSearchScope) {
+        val base = project.basePath ?: return
         val path = "$base/src/main/java"
-        if (indexed.any { it.path.startsWith("$path/") }) return indexed
-        val root = LocalFileSystem.getInstance().findFileByPath(path) ?: return indexed
+        val root = LocalFileSystem.getInstance().findFileByPath(path) ?: return
+        if (FilenameIndex.getAllFilesByExt(project,"java",scope).any { it.path.startsWith("$path/") }) return
         val index = ProjectFileIndex.getInstance(project)
-        val files = indexed.toMutableSet()
         VfsUtilCore.iterateChildrenRecursively(root, { !index.isInLibrary(it) && !index.isExcluded(it) }) { file ->
             ProgressManager.checkCanceled()
             if (!file.isDirectory && file.extension == "java") files.add(file)
             true
         }
-        return files
     }
 
     fun scan(): List<Endpoint> = buildList {
-        val manager = PsiManager.getInstance(project)
         val pointers = SmartPointerManager.getInstance(project)
-        for (file in javaFiles()) {
+        for (type in candidates()) {
             ProgressManager.checkCanceled()
-            val java = manager.findFile(file) as? PsiJavaFile ?: continue
-            for (type in java.classes) {
-                val hierarchy = generateSequence(type) { it.superClass }.take(64).toList() + type.interfaces
-                if (hierarchy.none { it.isController() }) continue
-                val root = hierarchy.firstNotNullOfOrNull { it.mapping() }
-                val bases = root?.paths() ?: listOf("")
-                for (method in type.allMethods) {
-                    val mapping = method.mapping() ?: method.findSuperMethods().firstNotNullOfOrNull { it.mapping() } ?: continue
-                    val verb = mappings[mapping.springName(mappings.keys)] ?: continue
-                    val local = if (verb == "REQUEST") mapping.valuesOf("method").map { it.substringAfterLast('.') }.ifEmpty { listOf("*") } else listOf(verb)
-                    val verbs = if (local == listOf("*")) root?.valuesOf("method")?.map { it.substringAfterLast('.') }?.ifEmpty { local } ?: local else local
-                    val inherited = method.findSuperMethods()
-                    val inputs = method.parameterList.parameters.mapIndexed { index, parameter ->
-                        val annotations = (listOf(parameter) + inherited.mapNotNull { it.parameterList.parameters.getOrNull(index) })
-                            .flatMap { it.annotations.toList() }.distinctBy { it.qualifiedName }
-                        (annotations.map { it.text } + parameter.type.presentableText + parameter.name).joinToString(" ")
-                    }
-                    for (base in bases) for (path in mapping.paths()) for (http in verbs) {
-                        add(Endpoint("${type.name} · $http ${route(base,path)}", pointers.createSmartPsiElementPointer(method), inputs))
-                    }
+            val inheritedMethods = type.extendsListTypes.isNotEmpty() || type.implementsListTypes.isNotEmpty()
+            val root = type.mapping() ?: if (inheritedMethods) {
+                val parents = generateSequence(type.superClass) { it.superClass }.take(64).toList() + type.interfaces
+                parents.firstNotNullOfOrNull { it.mapping() }
+            } else null
+            val bases = root?.paths() ?: listOf("")
+            val methods = if (inheritedMethods) type.allMethods else type.methods
+            for (method in methods) {
+                ProgressManager.checkCanceled()
+                val inherited by lazy(LazyThreadSafetyMode.NONE) {
+                    if (inheritedMethods) method.findSuperMethods() else PsiMethod.EMPTY_ARRAY
+                }
+                val mapping = method.mapping() ?: inherited.firstNotNullOfOrNull { it.mapping() } ?: continue
+                val verb = mappings[mapping.springName(mappings.keys)] ?: continue
+                val local = if (verb == "REQUEST") mapping.valuesOf("method").map { it.substringAfterLast('.') }.ifEmpty { listOf("*") } else listOf(verb)
+                val verbs = if (local == listOf("*")) root?.valuesOf("method")?.map { it.substringAfterLast('.') }?.ifEmpty { local } ?: local else local
+                val inputs = method.parameterList.parameters.mapIndexed { index, parameter ->
+                    val annotations = (listOf(parameter) + inherited.mapNotNull { it.parameterList.parameters.getOrNull(index) })
+                        .flatMap { it.annotations.toList() }.distinctBy { it.qualifiedName }
+                    (annotations.map { it.text } + parameter.type.presentableText + parameter.name).joinToString(" ")
+                }
+                for (base in bases) for (path in mapping.paths()) for (http in verbs) {
+                    add(Endpoint("${type.name} · $http ${route(base,path)}", pointers.createSmartPsiElementPointer(method), inputs))
                 }
             }
         }
